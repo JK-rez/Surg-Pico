@@ -14,6 +14,7 @@ from scipy.stats import spearmanr
 from augment import key_view, normalize, query_view
 from data import Bags, attach_labels, folds, loader, read_aixsuture, read_jigsaws
 from model import Encoder
+from nce import TrunkNCE
 from pico import PiCO, contrastive, restricted_argmax, smoothed_nll, soft_ce
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
@@ -51,6 +52,8 @@ def get_args():
     p.add_argument("--ema_m", type=float, default=0.999)
     p.add_argument("--queue", type=int, default=8192)
     p.add_argument("--smoothing", type=float, default=0.1)
+    p.add_argument("--nce_tau", type=float, default=0.2)
+    p.add_argument("--nce_parity", type=float, default=1.0)
     p.add_argument("--report_last", type=int, default=5)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--out", default="results")
@@ -78,18 +81,21 @@ def build_optimizer(enc, a):
 
 
 def bag_loss(enc, ema, pico, x, rows, v, y, epoch, a):
-    """Loss of one bag, averaged over OSATS criteria."""
+    """Loss of one bag averaged over OSATS criteria, the PiCO state to update,
+    and the query / key trunk latents for the InfoNCE term."""
     h = enc.latent(normalize(query_view(x)))
+    with torch.no_grad():
+        hk = ema.latent(normalize(key_view(x)))
     logits = enc.classify(h)
     E = len(logits)
     if pico is None:                                   # ReCAP read-out only
         loss = sum(smoothed_nll(F.softmax(l, 1).mean(0), int(y[e]), a.smoothing)
                    for e, l in enumerate(logits))
-        return loss / E, None
+        return loss / E, None, h, hk
 
     q = enc.project(h)
     with torch.no_grad():
-        k = ema.project(ema.latent(normalize(key_view(x))))
+        k = ema.project(hk)
     w_cont = a.lam * min(1.0, max(0, epoch - 1) / 10)
     split_on = a.pll == "picoplus" and epoch >= a.warmup
     all_rows = torch.arange(rows.numel(), device=DEV)
@@ -123,32 +129,40 @@ def bag_loss(enc, ema, pico, x, rows, v, y, epoch, a):
             loss = loss + smoothed_nll(F.softmax(pico.protos[e] @ c / a.tau, 0),
                                        int(y[e]), a.smoothing)
         total = total + loss
-    return total / E, ([t.detach() for t in q], k, y_tilde, rows, v)
+    return total / E, ([t.detach() for t in q], k, y_tilde, rows, v), h, hk
 
 
-def train_epoch(enc, ema, pico, dl, opt, ds, epoch, a):
+def train_epoch(enc, ema, pico, nce, dl, opt, ds, epoch, a):
     enc.train()
     for xs, ids in dl:
         opt.zero_grad(set_to_none=True)
-        stash = []
+        stash, probe = [], nce.lam is None
         for x, v in zip(xs, ids):
             n = x.size(0)
             keep = max(4, round(n * (1 - a.clip_drop)))
             keep = torch.randperm(n)[:keep].sort().values if keep < n else torch.arange(n)
             rows = int(ds.offsets[v]) + keep.to(DEV)
             x = x[keep].to(DEV).float().div_(255)
-            loss, state = bag_loss(enc, ema, pico, x, rows, v,
-                                   ds.videos[v]["level"], epoch, a)
+            loss, state, h, hk = bag_loss(enc, ema, pico, x, rows, v,
+                                          ds.videos[v]["level"], epoch, a)
+            nce.write(rows, hk)
+            l_nce = nce.loss(h, hk, v)
+            if l_nce is not None and probe:          # first active epoch only
+                nce.observe(l_nce, loss, h)
+                probe = False
+            if l_nce is not None and nce.lam is not None:
+                loss = loss + nce.lam * l_nce
             (loss / len(xs)).backward()
             stash.append(state)
         opt.step()
         if pico is not None:
             for state in stash:
                 pico.update(*state, epoch)
-            with torch.no_grad():
-                for p, pm in zip(enc.parameters(), ema.parameters()):
-                    if p.requires_grad:
-                        pm.mul_(a.ema_m).add_(p.detach(), alpha=1 - a.ema_m)
+        with torch.no_grad():
+            for p, pm in zip(enc.parameters(), ema.parameters()):
+                if p.requires_grad:
+                    pm.mul_(a.ema_m).add_(p.detach(), alpha=1 - a.ema_m)
+    nce.resolve()
 
 
 @torch.no_grad()
@@ -208,10 +222,9 @@ def run_fold(a, train_v, val_v, test_v, names, K):
     E = len(names)
     train_ds = Bags(train_v, a.clips)
     enc = Encoder(E, K).to(DEV)
-    ema = pico = None
-    if a.pll != "none":
-        ema = copy.deepcopy(enc).eval().requires_grad_(False)
-        pico = PiCO(train_ds, a, E, K, 128, DEV)
+    ema = copy.deepcopy(enc).eval().requires_grad_(False)
+    pico = PiCO(train_ds, a, E, K, 128, DEV) if a.pll != "none" else None
+    nce = TrunkNCE(train_ds.clip_video(), 256, a.nce_tau, a.nce_parity, device=DEV)
     opt, sched = build_optimizer(enc, a)
     train_dl = loader(train_ds, True, a.batch_size, a.workers, a.seed)
     held = {"test": test_v} if val_v is None else {"val": val_v, "test": test_v}
@@ -221,7 +234,7 @@ def run_fold(a, train_v, val_v, test_v, names, K):
     for epoch in range(a.epochs):
         if a.pll == "picoplus" and epoch >= a.warmup:
             pico.split()
-        train_epoch(enc, ema, pico, train_dl, opt, train_ds, epoch, a)
+        train_epoch(enc, ema, pico, nce, train_dl, opt, train_ds, epoch, a)
         sched.step()
         if val_v is not None or epoch >= a.epochs - a.report_last:
             rec = {s: metrics(predict(enc, pico, dl, a), ds.videos, names,

@@ -40,7 +40,7 @@ Official PyTorch implementation of **Surg-Pico**, a **multiple-instance partial-
   <img src="assets/architecture.png" width="90%" alt="Surg-Pico architecture: Video Swin backbone with LoRA, instance classifier, projector, prototypes, momentum encoder and FIFO queue">
 </p>
 
-Clips are encoded by a Kinetics-400 pretrained **Video Swin Transformer** (Swin-T) adapted with **LoRA**. For each OSATS criterion, an instance classifier and a contrastive projector feed a self-reinforcing loop between **prototypes**, **pseudo-labels** and the classifier, with a **momentum (EMA) key encoder** and a **MoCo/SupCon**-style FIFO queue. The video prediction is read out from the normalised centroid of its clip projections.
+Clips are encoded by a Kinetics-400 pretrained **Video Swin Transformer** (Swin-T) adapted with **LoRA**. For each OSATS criterion, an instance classifier and a contrastive projector feed a self-reinforcing loop between **prototypes**, **pseudo-labels** and the classifier, with a **momentum (EMA) key encoder** and a **MoCo/SupCon**-style FIFO queue. The video prediction is read out from the normalised centroid of its clip projections. In all experiments, an **InfoNCE** regularisation term on the shared trunk latent contrasts each clip with every clip of the other trials in the training fold.
 
 ## Results
 
@@ -78,6 +78,7 @@ All numbers are means over three seeds; see the paper for standard deviations, p
 | [`augment.py`](augment.py) | query and key augmentations |
 | [`model.py`](model.py) | Video Swin-T + LoRA, trunk, instance classifiers, projector |
 | [`pico.py`](pico.py) | prototypes, FIFO queue, contrastive losses, clean/noisy split, pseudo-label updates |
+| [`nce.py`](nce.py) | InfoNCE regularisation on the trunk latent, with its gradient-parity weight |
 | [`train.py`](train.py) | objective, training loop, evaluation and metrics |
 
 ## Setup
