@@ -230,8 +230,8 @@ def run_fold(a, train_v, val_v, test_v, names, K):
             print(f"  epoch {epoch:3d} " + " ".join(
                 f"{s}: rho={r['rho_osats']:.3f} f1={r['f1']:.3f}" for s, r in rec.items()),
                 flush=True)
-    if val_v is not None:                     # best validation macro-F1 epoch
-        return max(history, key=lambda r: r["val"]["f1"])["test"]
+    if val_v is not None:                     # lowest validation EC epoch
+        return min(history, key=lambda r: r["val"]["ec"])["test"]
     return mean_dicts([r["test"] for r in history])
 
 

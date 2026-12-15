@@ -30,7 +30,7 @@ Official PyTorch implementation of **Surg-Pico**, a **multiple-instance partial-
 - **Weakly supervised, clip-level skill assessment.** Building on [PiCO+](https://arxiv.org/abs/2201.08984), each clip gets a pseudo-label that may only move within the range spanned by the raters' scores.
 - **Robust to label noise and inter-rater disagreement.** A per-video clean/noisy split lets clips that do not reflect the video label depart from it.
 - **Prototype-based video read-out.** A video's score is decoded from the centroid of its clip embeddings against learned skill-level prototypes.
-- **State of the art on JIGSAWS.** Mean Spearman ρ of **0.70** across OSATS criteria under LOSO, **+0.08** over the best previous method.
+- **State of the art on JIGSAWS.** Mean Spearman ρ of **0.69** across OSATS criteria under LOSO, **+0.07** over the best previous method.
 - **Close to the inter-rater ceiling on AIxSuture.** **83%** of the bound set by inter-rater reliability on the global rating score (GRS).
 - **Interpretable temporal skill profiles.** Clip selection concentrates on the critical surgical gestures of each task.
 
@@ -51,7 +51,7 @@ Clips are encoded by a Kinetics-400 pretrained **Video Swin Transformer** (Swin-
 | APEN | kinematics | 0.66 | 0.45 | 0.59 | 0.57 |
 | FCN | kinematics | 0.65 | **0.57** | 0.60 | 0.61 |
 | ReCAP | kinematics | 0.70 | 0.46 | 0.62 | 0.62 |
-| **Surg-Pico** | **video** | **0.75** | 0.53 | **0.68** | **0.70** |
+| **Surg-Pico** | **video** | **0.75** | 0.53 | **0.68** | **0.69** |
 
 **AIxSuture**, eight OSATS criteria:
 
@@ -102,7 +102,7 @@ python prepare.py --src /path/to/AIxSuture --out clips/aixsuture
 
 ## Reproducing the experiments
 
-Run each command with `--seed 0`, `1` and `2`. Metrics are computed on each held-out fold, averaged over the last 5 epochs (or taken at the best-validation-F1 epoch on the official split), then averaged across folds. Results are written to `results/*.json`.
+Run each command with `--seed 0`, `1` and `2`. Metrics are computed on each held-out fold, averaged over the last 5 epochs (or taken at the epoch with the lowest validation expected cost on the official split), then averaged across folds. Results are written to `results/*.json`.
 
 **JIGSAWS (LOSO / LOUO)**
 
